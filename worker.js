@@ -179,6 +179,12 @@ async function adminId() {
   return v && v.id ? String(v.id) : "";
 }
 
+async function isAdminReadOnly(from) {
+  const pinned = await adminId();
+  if (pinned) return String(from.id) === pinned;
+  return String(from.username || "").toLowerCase() === ADMIN_USERNAME;
+}
+
 async function isAdmin(from) {
   if (!from) return false;
   const pinned = await adminId();
@@ -588,9 +594,16 @@ async function handle(req, env) {
       ],
     });
     const pinned = await adminId();
+    const probeUser = url.searchParams.get("probe_user");
+    const probeName = url.searchParams.get("probe_username") || "";
+    let probe = null;
+    if (probeUser) {
+      const fake = { id: Number(probeUser), username: probeName };
+      probe = { user: fake.id, username: probeName, admin: await isAdminReadOnly(fake) };
+    }
     return Response.json({
       ok: true, me: me.result, name, webhook: hook, commands: cmds,
-      kv: !!STORE, admin_id: pinned || null,
+      kv: !!STORE, admin_id: pinned || null, probe,
     });
   }
 

@@ -8,3 +8,10 @@ id = "13ae54ef3b7c4eafa3063d93978abad0"
 
 [ai]
 binding = "AI"
+
+[durable_objects]
+bindings = [{ name = "AI_QUOTA", class_name = "AiQuota" }]
+
+[[migrations]]
+tag = "ai-quota-v1"
+new_sqlite_classes = ["AiQuota"]

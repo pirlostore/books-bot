@@ -1,3 +1,7 @@
 name = "books-summaries-bot"
 main = "worker.js"
 compatibility_date = "2026-12-01"
+
+[[kv_namespaces]]
+binding = "CONTENT"
+id = "13ae54ef3b7c4eafa3063d93978abad0"

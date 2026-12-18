@@ -174,7 +174,8 @@ async function listUsers() {
 
 // ---------- AI ----------
 
-const AI_MODEL = "@cf/meta/llama-3.1-8b-instruct";
+const DEFAULT_AI_MODEL = "@cf/meta/llama-3.1-8b-instruct-fp8";
+let AI_MODEL = DEFAULT_AI_MODEL;
 const AI_DAILY_LIMIT = 15;
 let AI = null;
 
@@ -719,6 +720,7 @@ async function handle(req, env) {
   BOT_TOKEN = (env && env.BOT_TOKEN) || "";
   STORE = (env && env.CONTENT) || null;
   AI = (env && env.AI) || null;
+  AI_MODEL = (env && env.AI_MODEL) || DEFAULT_AI_MODEL;
   const url = new URL(req.url);
 
   if (url.pathname === "/setup" && url.searchParams.get("key") === SETUP_KEY) {
@@ -748,6 +750,8 @@ async function handle(req, env) {
     const ask = url.searchParams.get("ask");
     let aiProbe = null;
     if (ask) {
+      const forcedModel = url.searchParams.get("model");
+      if (forcedModel) AI_MODEL = forcedModel;
       aiProbe = { hasAI: !!AI, model: AI_MODEL };
       if (AI) {
         const uid = url.searchParams.get("as_user") || "probe";

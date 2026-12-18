@@ -174,7 +174,7 @@ async function listUsers() {
 
 // ---------- AI ----------
 
-const DEFAULT_AI_MODEL = "@cf/meta/llama-3.1-8b-instruct-fp8";
+const DEFAULT_AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 let AI_MODEL = DEFAULT_AI_MODEL;
 const AI_DAILY_LIMIT = 15;
 let AI = null;
@@ -737,6 +737,7 @@ async function handle(req, env) {
       commands: [
         { command: "start", description: "ابدأي من الأول" },
         { command: "menu", description: "الأقسام" },
+        { command: "ai", description: "اسأل عن اللي جوه البوت" },
       ],
     });
     const pinned = await adminId();

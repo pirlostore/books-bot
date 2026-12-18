@@ -176,6 +176,8 @@ async function listUsers() {
 
 const DEFAULT_AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 let AI_MODEL = DEFAULT_AI_MODEL;
+const DEFAULT_AI_TEMP = 0.3;
+let AI_TEMP = DEFAULT_AI_TEMP;
 const AI_DAILY_LIMIT = 15;
 let AI = null;
 
@@ -204,6 +206,8 @@ function aiSystem(content) {
     "انت مساعد بوت كتب بيقرا المحتوى اللي جواه بس.",
     "اتكلم بالمصري، بأسلوب بسيط وودود، وجمل قصيرة.",
     "جاوب بس من المحتوى اللي تحت. لو السؤال عن حاجة مش موجودة في المحتوى، قول بصراحة إنها مش موجودة في البوت واقترح أقرب قسم فيه، ومتجاوبش من معرفتك العامة ولا من الإنترنت.",
+    "لو السؤال عن كتاب أو عنصر معين، جاوب من سطره هو بس اللي تحت عنوانه، ومتخلطش بينه وبين كتاب تاني، واذكر اسم الكتاب في أول الرد.",
+    "خليك مختصر: جملتين أو تلاتة كفاية.",
     "لو السؤال مالوش علاقة بالكتب أو بأقسام البوت، قول بس إن ده بره المحتوى اللي عندك، ومتقترحش أي قسم في الحالة دي.",
     "متدّيش معلومات من برة، ومتوعدش بحاجة مش موجودة.",
     "",
@@ -212,9 +216,19 @@ function aiSystem(content) {
   ].join("\n");
 }
 
+const MEM_USE = new Map(); // حارس سريع جوه نفس الـ isolate، لأن KV بيتأخر شوية في القراية
+
 async function aiLimitOk(userId) {
-  if (!STORE) return true;
   const day = new Date().toISOString().slice(0, 10);
+  const memKey = String(userId);
+  const seen = MEM_USE.get(memKey);
+  if (seen && seen.day === day) {
+    if (seen.n >= AI_DAILY_LIMIT) return false;
+    seen.n += 1;
+  } else {
+    MEM_USE.set(memKey, { day, n: 1 });
+  }
+  if (!STORE) return true;
   const key = "aiuse:" + userId + ":" + day;
   const cur = await getJSON(key, { n: 0 });
   if (cur.n >= AI_DAILY_LIMIT) return false;
@@ -229,7 +243,7 @@ async function aiReply(userId, text, content) {
     hist.messages.slice(-6),
     [{ role: "user", content: text }]
   );
-  const res = await AI.run(AI_MODEL, { messages: msgs, max_tokens: 450, temperature: 0.3 });
+  const res = await AI.run(AI_MODEL, { messages: msgs, max_tokens: 450, temperature: AI_TEMP });
   const raw = (res && (res.response || (res.result && res.result.response))) || "";
   const answer = String(raw).trim() || "مش قادر أرد دلوقتي، جرب تسأل تاني بعد شوية.";
   await putJSON(histKey, {
@@ -765,7 +779,9 @@ async function handle(req, env) {
     if (ask) {
       const forcedModel = url.searchParams.get("model");
       if (forcedModel) AI_MODEL = forcedModel;
-      aiProbe = { hasAI: !!AI, model: AI_MODEL };
+      const forcedTemp = url.searchParams.get("temp");
+      if (forcedTemp) AI_TEMP = Number(forcedTemp);
+      aiProbe = { hasAI: !!AI, model: AI_MODEL, temp: AI_TEMP };
       if (AI) {
         const uid = url.searchParams.get("as_user") || "probe";
         try {

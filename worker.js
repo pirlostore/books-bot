@@ -117,10 +117,10 @@ async function getJSON(key, fallback) {
   }
 }
 
-async function putJSON(key, value) {
+async function putJSON(key, value, ttl) {
   if (!STORE) return;
   try {
-    await STORE.put(key, JSON.stringify(value));
+    await STORE.put(key, JSON.stringify(value), ttl ? { expirationTtl: ttl } : undefined);
   } catch (e) {}
 }
 
@@ -218,7 +218,7 @@ async function aiLimitOk(userId) {
   const key = "aiuse:" + userId + ":" + day;
   const cur = await getJSON(key, { n: 0 });
   if (cur.n >= AI_DAILY_LIMIT) return false;
-  await putJSON(key, { n: cur.n + 1 });
+  await putJSON(key, { n: cur.n + 1 }, 172800);
   return true;
 }
 
@@ -229,7 +229,7 @@ async function aiReply(userId, text, content) {
     hist.messages.slice(-6),
     [{ role: "user", content: text }]
   );
-  const res = await AI.run(AI_MODEL, { messages: msgs, max_tokens: 450 });
+  const res = await AI.run(AI_MODEL, { messages: msgs, max_tokens: 450, temperature: 0.3 });
   const raw = (res && (res.response || (res.result && res.result.response))) || "";
   const answer = String(raw).trim() || "مش قادر أرد دلوقتي، جرب تسأل تاني بعد شوية.";
   await putJSON(histKey, {
@@ -237,7 +237,7 @@ async function aiReply(userId, text, content) {
       { role: "user", content: text },
       { role: "assistant", content: answer },
     ]),
-  });
+  }, 172800);
   return answer;
 }
 
@@ -748,6 +748,18 @@ async function handle(req, env) {
       const fake = { id: Number(probeUser), username: probeName };
       probe = { user: fake.id, username: probeName, admin: await isAdminReadOnly(fake) };
     }
+    const aiTest = url.searchParams.get("aitest");
+    let aiLimitProbe = null;
+    if (aiTest) {
+      const tag = "aitest-" + aiTest + "-" + Date.now();
+      let allowed = 0;
+      let deniedAt = null;
+      for (let i = 0; i < 40; i++) {
+        if (await aiLimitOk(tag)) allowed++;
+        else { deniedAt = i + 1; break; }
+      }
+      aiLimitProbe = { limit: AI_DAILY_LIMIT, allowed, deniedAt };
+    }
     const ask = url.searchParams.get("ask");
     let aiProbe = null;
     if (ask) {
@@ -765,7 +777,7 @@ async function handle(req, env) {
     }
     return Response.json({
       ok: true, me: me.result, name, webhook: hook, commands: cmds,
-      kv: !!STORE, admin_id: pinned || null, probe, ai: aiProbe,
+      kv: !!STORE, admin_id: pinned || null, probe, ai: aiProbe, ai_limit: aiLimitProbe,
     });
   }
 

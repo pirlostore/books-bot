@@ -172,6 +172,74 @@ async function listUsers() {
   }
 }
 
+// ---------- AI ----------
+
+const AI_MODEL = "@cf/meta/llama-3.1-8b-instruct";
+const AI_DAILY_LIMIT = 15;
+let AI = null;
+
+function stripTags(x) {
+  return String(x || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function buildAiContext(content) {
+  let out = "";
+  for (const meta of SECTION_META) {
+    const sec = content[meta.key];
+    out += "\n### " + meta.title + "\n";
+    if (!sec || !sec.items.length) {
+      out += "(القسم ده فاضي)\n";
+      continue;
+    }
+    for (const it of sec.items) {
+      out += "- " + it.title + (it.sub ? " — " + it.sub : "") + ": " + stripTags(it.body).slice(0, 420) + "\n";
+    }
+  }
+  return out;
+}
+
+function aiSystem(content) {
+  return [
+    "انت مساعد بوت كتب بيقرا المحتوى اللي جواه بس.",
+    "اتكلم بالمصري، بأسلوب بسيط وودود، وجمل قصيرة.",
+    "جاوب بس من المحتوى اللي تحت. لو السؤال عن حاجة مش موجودة في المحتوى، قول بصراحة إنها مش موجودة في البوت واقترح أقرب قسم فيه، ومتجاوبش من معرفتك العامة ولا من الإنترنت.",
+    "لو السؤال مالوش علاقة بالكتب أو بأقسام البوت، قول إن ده بره المحتوى اللي عندك.",
+    "متدّيش معلومات من برة، ومتوعدش بحاجة مش موجودة.",
+    "",
+    "محتوى البوت:",
+    buildAiContext(content),
+  ].join("\n");
+}
+
+async function aiLimitOk(userId) {
+  if (!STORE) return true;
+  const day = new Date().toISOString().slice(0, 10);
+  const key = "aiuse:" + userId + ":" + day;
+  const cur = await getJSON(key, { n: 0 });
+  if (cur.n >= AI_DAILY_LIMIT) return false;
+  await putJSON(key, { n: cur.n + 1 });
+  return true;
+}
+
+async function aiReply(userId, text, content) {
+  const histKey = "aichat:" + userId;
+  const hist = await getJSON(histKey, { messages: [] });
+  const msgs = [{ role: "system", content: aiSystem(content) }].concat(
+    hist.messages.slice(-6),
+    [{ role: "user", content: text }]
+  );
+  const res = await AI.run(AI_MODEL, { messages: msgs, max_tokens: 450 });
+  const raw = (res && (res.response || (res.result && res.result.response))) || "";
+  const answer = String(raw).trim() || "مش قادر أرد دلوقتي، جرب تسأل تاني بعد شوية.";
+  await putJSON(histKey, {
+    messages: hist.messages.slice(-6).concat([
+      { role: "user", content: text },
+      { role: "assistant", content: answer },
+    ]),
+  });
+  return answer;
+}
+
 // ---------- admin identity ----------
 
 async function adminId() {
@@ -205,6 +273,7 @@ function mainKB(admin) {
     [{ text: SECTION_META[2].label, callback_data: "sec:records" }, { text: SECTION_META[3].label, callback_data: "sec:files" }],
     [{ text: SECTION_META[4].label, callback_data: "sec:images" }],
   ];
+  rows.push([{ text: "🤖 اسأل عن المحتوى", callback_data: "ai:start" }]);
   if (admin) rows.push([{ text: "⚙️ لوحة التحكم", callback_data: "adm:home" }]);
   return { inline_keyboard: rows };
 }
@@ -280,7 +349,7 @@ function adminPanelText(content) {
   for (const s of SECTION_META) {
     t += s.label + " — " + content[s.key].items.length + " عنصر\n";
   }
-  t += "\nاختاري قسم لإدارته، أو استخدمي الإذاعة.";
+  t += "\nاختار قسم تديره، أو استخدم الإذاعة.";
   return t;
 }
 
@@ -291,6 +360,39 @@ async function showHome(chatId, msgId, admin, edit) {
   } else {
     await tg("sendMessage", { chat_id: chatId, text: WELCOME, parse_mode: "HTML", reply_markup: kb, disable_web_page_preview: true });
   }
+}
+
+const AI_INTRO = `🤖 اسأل عن المحتوى
+
+تقدر تسألني أي حاجة عن اللي جوه البوت — ملخصات، كتب، ريكوردات، ملفات، صور — وأنا أجاوب من المحتوى ده بس.
+
+لو الحاجة مش موجودة في البوت هقولك إنها مش موجودة، مش هجيب كلام من بره.
+
+اكتب سؤالك 👇`;
+
+const AI_LIMIT_TEXT = `خلصت حصتك من الأسئلة النهاردة 🤍
+
+نرجع تاني بكرة. في الوقت ده تقدر تتصفح الأقسام عادي.`;
+
+async function aiHandle(chatId, text, content) {
+  const kb = { inline_keyboard: [[{ text: "❌ خلاص", callback_data: "ai:stop" }]] };
+  if (!AI) {
+    await tg("sendMessage", { chat_id: chatId, text: "ميزة الأسئلة مش متاحة دلوقتي، جرب الأقسام تحت.", reply_markup: mainKB(false) });
+    return;
+  }
+  const allowed = await aiLimitOk(chatId);
+  if (!allowed) {
+    await tg("sendMessage", { chat_id: chatId, text: AI_LIMIT_TEXT, reply_markup: kb });
+    return;
+  }
+  await tg("sendChatAction", { chat_id: chatId, action: "typing" });
+  let answer = "";
+  try {
+    answer = await aiReply(chatId, text, content);
+  } catch (e) {
+    answer = "حصلت مشكلة وأنا بفكر، جرب تسأل تاني بعد شوية.";
+  }
+  await tg("sendMessage", { chat_id: chatId, text: answer, reply_markup: kb, disable_web_page_preview: true });
 }
 
 async function onUpdate(u) {
@@ -306,6 +408,25 @@ async function onUpdate(u) {
     const admin = await isAdmin(from);
     const content = await loadContent();
     await tg("answerCallbackQuery", { callback_query_id: cq.id });
+
+    if (data === "ai:start") {
+      await setState(chatId, { mode: "ai" });
+      await tg("sendMessage", {
+        chat_id: chatId, text: AI_INTRO,
+        reply_markup: { inline_keyboard: [[{ text: "❌ خلاص", callback_data: "ai:stop" }]] },
+        disable_web_page_preview: true,
+      });
+      return;
+    }
+
+    if (data === "ai:stop") {
+      await setState(chatId, null);
+      await tg("editMessageText", {
+        chat_id: chatId, message_id: msgId, text: WELCOME,
+        parse_mode: "HTML", reply_markup: mainKB(admin), disable_web_page_preview: true,
+      });
+      return;
+    }
 
     if (data === "home") {
       await showHome(chatId, msgId, admin, true);
@@ -362,7 +483,7 @@ async function onUpdate(u) {
         await setState(chatId, { mode: "broadcast" });
         await tg("editMessageText", {
           chat_id: chatId, message_id: msgId,
-          text: "📣 اكتبي الرسالة اللي عايزة تبعتيها لكل المستخدمين، وهتتبعت زي ما هي.",
+          text: "📣 اكتب الرسالة اللي عايز تبعتها لكل المستخدمين، وهتتبعت زي ما هي.",
           reply_markup: { inline_keyboard: [[{ text: "إلغاء", callback_data: "adm:home" }]] },
         });
         return;
@@ -373,7 +494,7 @@ async function onUpdate(u) {
         if (!meta || !content[key]) return;
         await tg("editMessageText", {
           chat_id: chatId, message_id: msgId,
-          text: `<b>${meta.title}</b>\n\nعدد العناصر: <b>${content[key].items.length}</b>\n\nإيه اللي عايزة تعمليه؟`,
+          text: `<b>${meta.title}</b>\n\nعدد العناصر: <b>${content[key].items.length}</b>\n\nعايز تعمل إيه؟`,
           parse_mode: "HTML", reply_markup: adminSectionKB(key, content), disable_web_page_preview: true,
         });
         return;
@@ -385,7 +506,7 @@ async function onUpdate(u) {
         await setState(chatId, { mode: "add", key, step: "title" });
         await tg("editMessageText", {
           chat_id: chatId, message_id: msgId,
-          text: `➕ إضافة في ${meta.label}\n\nاكتبي <b>عنوان</b> العنصر الجديد.`,
+          text: `➕ إضافة في ${meta.label}\n\nاكتب <b>عنوان</b> العنصر الجديد.`,
           parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "إلغاء", callback_data: "adm:sec:" + key }]] },
         });
         return;
@@ -398,7 +519,7 @@ async function onUpdate(u) {
           return;
         }
         await tg("editMessageText", {
-          chat_id: chatId, message_id: msgId, text: "📝 اختاري العنصر اللي عايزة تعدليه:",
+          chat_id: chatId, message_id: msgId, text: "📝 اختار العنصر اللي عايز تعدله:",
           reply_markup: adminPickKB("edi", key, content),
         });
         return;
@@ -410,7 +531,7 @@ async function onUpdate(u) {
         await setState(chatId, { mode: "edit", key, idx, step: "title" });
         await tg("editMessageText", {
           chat_id: chatId, message_id: msgId,
-          text: "العنوان الحالي:\n<b>" + content[key].items[idx].title + "</b>\n\nاكتبي العنوان الجديد، أو اكتبي <code>-</code> تسيبيه زي ما هو.",
+          text: "العنوان الحالي:\n<b>" + content[key].items[idx].title + "</b>\n\nاكتب العنوان الجديد، أو اكتب <code>-</code> تسيبه زي ما هو.",
           parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "إلغاء", callback_data: "adm:sec:" + key }]] },
         });
         return;
@@ -423,7 +544,7 @@ async function onUpdate(u) {
           return;
         }
         await tg("editMessageText", {
-          chat_id: chatId, message_id: msgId, text: "🗑 اختاري العنصر اللي عايزة تحذفيه:",
+          chat_id: chatId, message_id: msgId, text: "🗑 اختار العنصر اللي عايز تحذفه:",
           reply_markup: adminPickKB("delx", key, content),
         });
         return;
@@ -446,7 +567,7 @@ async function onUpdate(u) {
         if (!content[key]) return;
         await tg("editMessageText", {
           chat_id: chatId, message_id: msgId,
-          text: "🔀 اضغطي على العنصر اللي عايزة تطلعيه لفوق خطوة.",
+          text: "🔀 اضغط على العنصر اللي عايز تطلعه لفوق خطوة.",
           reply_markup: adminOrderKB(key, content),
         });
         return;
@@ -490,6 +611,18 @@ async function onUpdate(u) {
   const admin = await isAdmin(from);
   const content = await loadContent();
 
+  // وضع الأسئلة للذكاء الاصطناعي
+  const anyState = await getState(chatId);
+  if (anyState && anyState.mode === "ai") {
+    if (cmd === "/start" || cmd === "/menu" || cmd === "/cancel") {
+      await setState(chatId, null);
+      await tg("sendMessage", { chat_id: chatId, text: WELCOME, parse_mode: "HTML", reply_markup: mainKB(admin), disable_web_page_preview: true });
+      return;
+    }
+    await aiHandle(chatId, text, content);
+    return;
+  }
+
   // حالة إدخال نص للأدمن
   const state = admin ? await getState(chatId) : null;
 
@@ -509,7 +642,7 @@ async function onUpdate(u) {
     if (state.mode === "add") {
       if (state.step === "title") {
         await setState(chatId, { mode: "add", key: state.key, step: "body", title: text });
-        await tg("sendMessage", { chat_id: chatId, text: "تمام. دلوقتي اكتبي <b>نص العنصر</b> زي ما عايزة يظهر.", parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "إلغاء", callback_data: "adm:sec:" + state.key }]] } });
+        await tg("sendMessage", { chat_id: chatId, text: "تمام. دلوقتي اكتب <b>نص العنصر</b> زي ما عايز يظهر.", parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "إلغاء", callback_data: "adm:sec:" + state.key }]] } });
         return;
       }
       content[state.key].items.push({ title: state.title, sub: "", body: text });
@@ -537,6 +670,16 @@ async function onUpdate(u) {
       await tg("sendMessage", { chat_id: chatId, text: "✅ اتعدل: <b>" + item.title + "</b>", parse_mode: "HTML", reply_markup: adminSectionKB(state.key, content) });
       return;
     }
+  }
+
+  if (cmd === "/ai" || cmd === "/ask") {
+    await setState(chatId, { mode: "ai" });
+    await tg("sendMessage", {
+      chat_id: chatId, text: AI_INTRO,
+      reply_markup: { inline_keyboard: [[{ text: "❌ خلاص", callback_data: "ai:stop" }]] },
+      disable_web_page_preview: true,
+    });
+    return;
   }
 
   if (cmd === "/admin" || cmd === "/panel") {
@@ -575,6 +718,7 @@ async function onUpdate(u) {
 async function handle(req, env) {
   BOT_TOKEN = (env && env.BOT_TOKEN) || "";
   STORE = (env && env.CONTENT) || null;
+  AI = (env && env.AI) || null;
   const url = new URL(req.url);
 
   if (url.pathname === "/setup" && url.searchParams.get("key") === SETUP_KEY) {
@@ -601,9 +745,22 @@ async function handle(req, env) {
       const fake = { id: Number(probeUser), username: probeName };
       probe = { user: fake.id, username: probeName, admin: await isAdminReadOnly(fake) };
     }
+    const ask = url.searchParams.get("ask");
+    let aiProbe = null;
+    if (ask) {
+      aiProbe = { hasAI: !!AI, model: AI_MODEL };
+      if (AI) {
+        const uid = url.searchParams.get("as_user") || "probe";
+        try {
+          aiProbe.answer = await aiReply("probe-" + uid, ask, await loadContent());
+        } catch (e) {
+          aiProbe.error = String(e);
+        }
+      }
+    }
     return Response.json({
       ok: true, me: me.result, name, webhook: hook, commands: cmds,
-      kv: !!STORE, admin_id: pinned || null, probe,
+      kv: !!STORE, admin_id: pinned || null, probe, ai: aiProbe,
     });
   }
 

@@ -1,8 +1,6 @@
 // بوت ملخصات الكتب — بوت مستقل.
 // المحتوى بيتحفظ في KV (المفتاح "content")، ولو مفيش KV بيرجع للنسخة الافتراضية تحت.
 
-const SETUP_KEY = "books_setup_5d18c4a2";
-const BOT_DISPLAY_NAME = "Agricultural fayom first level2027";
 const ADMIN_USERNAME = "quite_corner1";
 
 let BOT_TOKEN = "";
@@ -730,90 +728,84 @@ async function onUpdate(u) {
   });
 }
 
+const PUBLIC_ORIGIN = "https://books-summaries-bot.pirlo2008r.workers.dev";
+const PRIVATE_HEADERS = { "cache-control": "no-store", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff", "x-robots-tag": "noindex, nofollow" };
+
+async function secretMatches(actual, expected) {
+  if (!expected || !actual || actual.length > 256) return false;
+  const enc = new TextEncoder();
+  const digest = async (value) => new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(value)));
+  const [a, b] = await Promise.all([digest(actual), digest(expected)]);
+  return crypto.subtle.timingSafeEqual(a, b);
+}
+
+function operatorForm(pathname) {
+  const setup = pathname === "/setup";
+  const label = setup ? "تسجيل اتصال تليجرام" : "فحص حالة البوت";
+  return new Response(`<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>${label}</title><h1>${label}</h1><form method="post" action="${pathname}"><label>رمز الدخول <input name="credential" type="password" required maxlength="128" autocomplete="off"></label><button>${label}</button></form></html>`, { headers: { ...PRIVATE_HEADERS, "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" } });
+}
+
+async function operatorCredential(req, url) {
+  const auth = req.headers.get("authorization");
+  if (auth && auth.startsWith("Bearer ")) return auth.slice(7);
+  if (req.headers.get("origin") !== url.origin || !(req.headers.get("content-type") || "").startsWith("application/x-www-form-urlencoded")) return "";
+  const length = Number(req.headers.get("content-length"));
+  if (length < 1 || length > 1024) return "";
+  const credential = (await req.formData()).get("credential");
+  return typeof credential === "string" ? credential : "";
+}
+
 async function handle(req, env) {
   BOT_TOKEN = (env && env.BOT_TOKEN) || "";
   STORE = (env && env.CONTENT) || null;
   AI = (env && env.AI) || null;
   AI_MODEL = (env && env.AI_MODEL) || DEFAULT_AI_MODEL;
   const url = new URL(req.url);
-
-  if (url.pathname === "/setup" && url.searchParams.get("key") === SETUP_KEY) {
-    if (!BOT_TOKEN) return Response.json({ ok: false, error: "BOT_TOKEN env var missing" });
-    const me = await tg("getMe", {});
-    const name = await tg("setMyName", { name: BOT_DISPLAY_NAME });
-    const hook = await tg("setWebhook", {
-      url: `${url.origin}/hook`,
-      secret_token: SETUP_KEY,
-      allowed_updates: ["message", "callback_query"],
-      drop_pending_updates: true,
-    });
-    const cmds = await tg("setMyCommands", {
-      commands: [
-        { command: "start", description: "ابدأي من الأول" },
-        { command: "menu", description: "الأقسام" },
-        { command: "ai", description: "اسأل عن اللي جوه البوت" },
-      ],
-    });
-    const pinned = await adminId();
-    const probeUser = url.searchParams.get("probe_user");
-    const probeName = url.searchParams.get("probe_username") || "";
-    let probe = null;
-    if (probeUser) {
-      const fake = { id: Number(probeUser), username: probeName };
-      probe = { user: fake.id, username: probeName, admin: await isAdminReadOnly(fake) };
+  const forbidden = () => new Response("الدخول مش مسموح.", { status: 403, headers: PRIVATE_HEADERS });
+  if (url.pathname === "/setup" || url.pathname === "/diagnostic") {
+    if (url.origin !== PUBLIC_ORIGIN || url.search) return forbidden();
+    const setup = url.pathname === "/setup";
+    const guard = setup ? env.SETUP_SECRET : env.DIAGNOSTIC_SECRET;
+    if (!guard) return forbidden();
+    if (req.method === "GET") return operatorForm(url.pathname);
+    if (req.method !== "POST" || !(await secretMatches(await operatorCredential(req, url), guard))) return forbidden();
+    if (!BOT_TOKEN || !env.TELEGRAM_WEBHOOK_SECRET) return new Response("إعدادات البوت ناقصة.", { status: 503, headers: PRIVATE_HEADERS });
+    try {
+      const response = setup ? await tg("setWebhook", {
+        url: PUBLIC_ORIGIN + "/hook",
+        secret_token: env.TELEGRAM_WEBHOOK_SECRET,
+        allowed_updates: ["message", "callback_query"],
+        drop_pending_updates: false,
+      }) : await tg("getWebhookInfo", {});
+      const data = setup ? { ok: response.ok === true } : {
+        ok: response.ok === true,
+        webhook_configured: response.result?.url === PUBLIC_ORIGIN + "/hook",
+        pending_updates: response.result?.pending_update_count ?? null,
+        last_webhook_error_at: response.result?.last_error_date ?? null,
+        ai_binding: Boolean(AI), content_binding: Boolean(STORE),
+      };
+      return Response.json(data, { status: data.ok ? 200 : 502, headers: PRIVATE_HEADERS });
+    } catch (_) {
+      return Response.json({ ok: false }, { status: 502, headers: PRIVATE_HEADERS });
     }
-    const aiTest = url.searchParams.get("aitest");
-    let aiLimitProbe = null;
-    if (aiTest) {
-      const tag = "aitest-" + aiTest + "-" + Date.now();
-      let allowed = 0;
-      let deniedAt = null;
-      for (let i = 0; i < 40; i++) {
-        if (await aiLimitOk(tag)) allowed++;
-        else { deniedAt = i + 1; break; }
-      }
-      aiLimitProbe = { limit: AI_DAILY_LIMIT, allowed, deniedAt };
-    }
-    const ask = url.searchParams.get("ask");
-    let aiProbe = null;
-    if (ask) {
-      const forcedModel = url.searchParams.get("model");
-      if (forcedModel) AI_MODEL = forcedModel;
-      const forcedTemp = url.searchParams.get("temp");
-      if (forcedTemp) AI_TEMP = Number(forcedTemp);
-      aiProbe = { hasAI: !!AI, model: AI_MODEL, temp: AI_TEMP };
-      if (AI) {
-        const uid = url.searchParams.get("as_user") || "probe";
-        try {
-          aiProbe.answer = await aiReply("probe-" + uid, ask, await loadContent());
-        } catch (e) {
-          aiProbe.error = String(e);
-        }
-      }
-    }
-    return Response.json({
-      ok: true, me: me.result, name, webhook: hook, commands: cmds,
-      kv: !!STORE, admin_id: pinned || null, probe, ai: aiProbe, ai_limit: aiLimitProbe,
-    });
   }
 
   if (url.pathname === "/" || url.pathname === "/health") {
-    return new Response("Books bot is running.", { status: 200 });
+    return new Response("بوت الكتب شغال.", { status: 200 });
   }
 
   if (url.pathname === "/hook" && req.method === "POST") {
     const secret = req.headers.get("x-telegram-bot-api-secret-token");
-    if (secret !== SETUP_KEY) return new Response("forbidden", { status: 403 });
+    if (!(await secretMatches(secret, env.TELEGRAM_WEBHOOK_SECRET))) return forbidden();
     try {
-      const update = await req.json();
-      await onUpdate(update);
-    } catch (e) {
-      console.error("update failed", e);
+      await onUpdate(await req.json());
+    } catch (_) {
+      console.error("Telegram update failed");
     }
-    return new Response("ok", { status: 200 });
+    return new Response("تمام", { status: 200 });
   }
 
-  return new Response("not found", { status: 404 });
+  return new Response("الصفحة دي مش موجودة.", { status: 404 });
 }
 
 export default {

@@ -745,14 +745,22 @@ function operatorForm(pathname) {
   return new Response(`<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>${label}</title><h1>${label}</h1><form method="post" action="${pathname}"><label>رمز الدخول <input name="credential" type="password" required maxlength="128" autocomplete="off"></label><button>${label}</button></form></html>`, { headers: { ...PRIVATE_HEADERS, "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" } });
 }
 
-async function operatorCredential(req, url) {
+async function operatorCredential(req) {
   const auth = req.headers.get("authorization");
   if (auth && auth.startsWith("Bearer ")) return auth.slice(7);
-  if (req.headers.get("origin") !== url.origin || !(req.headers.get("content-type") || "").startsWith("application/x-www-form-urlencoded")) return "";
-  const length = Number(req.headers.get("content-length"));
-  if (length < 1 || length > 1024) return "";
-  const credential = (await req.formData()).get("credential");
-  return typeof credential === "string" ? credential : "";
+  // This form uses a manually entered secret, never an ambient cookie or session.
+  if (!(req.headers.get("content-type") || "").startsWith("application/x-www-form-urlencoded") || !req.body) return "";
+  const reader = req.body.getReader();
+  const bytes = new Uint8Array(1024);
+  let size = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (size + value.length > bytes.length) { await reader.cancel(); return ""; }
+    bytes.set(value, size);
+    size += value.length;
+  }
+  return new URLSearchParams(new TextDecoder().decode(bytes.subarray(0, size))).get("credential") || "";
 }
 
 async function handle(req, env) {
@@ -768,7 +776,7 @@ async function handle(req, env) {
     const guard = setup ? env.SETUP_SECRET : env.DIAGNOSTIC_SECRET;
     if (!guard) return forbidden();
     if (req.method === "GET") return operatorForm(url.pathname);
-    if (req.method !== "POST" || !(await secretMatches(await operatorCredential(req, url), guard))) return forbidden();
+    if (req.method !== "POST" || !(await secretMatches(await operatorCredential(req), guard))) return forbidden();
     if (!BOT_TOKEN || !env.TELEGRAM_WEBHOOK_SECRET) return new Response("إعدادات البوت ناقصة.", { status: 503, headers: PRIVATE_HEADERS });
     try {
       const response = setup ? await tg("setWebhook", {

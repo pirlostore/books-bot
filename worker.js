@@ -1,15 +1,25 @@
-// بوت ملخصات الكتب — بوت مستقل، مالوش علاقة بأي موقع أو بوت تاني.
-// كل المحتوى في الكائن SECTIONS تحت، عشان يتعدل بسهولة.
+// بوت ملخصات الكتب — بوت مستقل.
+// المحتوى بيتحفظ في KV (المفتاح "content")، ولو مفيش KV بيرجع للنسخة الافتراضية تحت.
 
 const SETUP_KEY = "books_setup_5d18c4a2";
-let BOT_TOKEN = "";
+const BOT_DISPLAY_NAME = "Agricultural fayom first level2027";
+const ADMIN_USERNAME = "quite_corner1";
 
-const SECTIONS = [
-  {
-    key: "summaries",
-    label: "📚 ملخصات",
-    title: "ملخصات الكتب",
+let BOT_TOKEN = "";
+let STORE = null; // KV namespace, لو موجود
+
+const SECTION_META = [
+  { key: "summaries", emoji: "🟦", label: "🟦 ملخصات", title: "📘 ملخصات الكتب" },
+  { key: "books", emoji: "🟩", label: "🟩 كتب", title: "📗 كتب تستاهل القراية" },
+  { key: "records", emoji: "🟪", label: "🟪 ريكوردات", title: "🎧 ريكوردات صوتية" },
+  { key: "files", emoji: "🟨", label: "🟨 ملفات", title: "📁 ملفات" },
+  { key: "images", emoji: "🟥", label: "🟥 صور", title: "🖼 صور" },
+];
+
+const DEFAULT_CONTENT = {
+  summaries: {
     intro: "ملخصات قصيرة، مكتوبة بكلام بسيط، عشان تعرفي الكتاب بيقول إيه قبل ما تقرريه.",
+    empty: "لسه مفيش ملخصات هنا.",
     items: [
       {
         title: "العادات الذرية",
@@ -18,11 +28,9 @@ const SECTIONS = [
 
 الفكرة كلها إن التغيير الكبير مش بيجي من قرار كبير، بيجي من عادة صغيرة بتتكرر كل يوم. تحسين 1% في اليوم مش بيبان في يومه، بس بعد سنة الفرق بيبقى ضخم.
 
-الكتاب بيقول إن العادة بتتبني في 4 خطوات: إشارة، رغبة، استجابة، مكافأة. ولو عايزة تكسري عادة وحشة، اقلبي الأربعة: خلي الإشارة مخفية، الرغبة مش جذابة، الاستجابة صعبة، والمكافأة مش موجودة.
+الكتاب بيقول إن العادة بتتبني في 4 خطوات: إشارة، رغبة، استجابة، مكافأة. ولو عايزة تكسري عادة وحشة، اقلبي الأربعة.
 
-أهم فكرة عملية: اربطي العادة الجديدة بحاجة بتعمليها أصلاً. «بعد ما أشرب القهوة، هقرا صفحتين».
-
-الكتاب مش بيوعدك بتحول في أسبوع، بيقولك العكس: هتفضلي ماشية فترة من غير نتايج، وده الطبيعي.`,
+أهم فكرة عملية: اربطي العادة الجديدة بحاجة بتعمليها أصلاً. «بعد ما أشرب القهوة، هقرا صفحتين».`,
       },
       {
         title: "سيكولوجية المال",
@@ -31,9 +39,7 @@ const SECTIONS = [
 
 الكتاب مش عن استثمار، هو عن ليه بنتصرف غلط في الفلوس.
 
-أهم فكرة: الفلوس مش أرقام على شاشة، الفلوس وقت. الوقت اللي بتشتريه عشان تعملي اللي انتي عايزاه. عشان كده اللي بيحوش مش بيحرم نفسه، بيشتري حريته بعدين.
-
-فكرة تانية مهمة: مفيش حد ذكي في كل حاجة. اللي نجح في حاجة مش معناه إنه هينجح في كل حاجة، والصدفة أكبر مما بنحب نعترف.
+أهم فكرة: الفلوس وقت. الوقت اللي بتشتريه عشان تعملي اللي انتي عايزاه.
 
 وفكرة عملية: سيب مساحة للخطأ. لو خطتك محتاجة كل حاجة تمشي صح عشان تنجح، يبقى الخطة ضعيفة.`,
       },
@@ -44,201 +50,215 @@ const SECTIONS = [
 
 العنوان بيضلل شوية: الكتاب مش بيقولك متهميش، بيقولك اختاري إيه اللي يستاهل يهمك.
 
-أهم فكرة: المشاكل مش بتيجي من إنك مش مهتمة، بتيجي من إنك مهتمة بحاجات كتير مش بتستاهل، وبتدّيها معنى أكبر من حجمها.
-
-الكتاب بيتكلم كمان عن إن الإيجابية الإجبارية مش بتحل حاجة، وإن الاعتراف بالواقع الصعب أول خطوة حقيقية.
-
-ملاحظة: الكتاب فيه رأي واضح وصريح، ومش كل حاجة فيه هتوافقك. ده طبيعي، وده جزء من قيمته.`,
+الكتاب فيه رأي واضح وصريح، ومش كل حاجة فيه هتوافقك. ده طبيعي، وده جزء من قيمته.`,
       },
       {
         title: "قوة الآن",
         sub: "إيكهارت تول",
         body: `<b>قوة الآن — إيكهارت تول</b>
 
-الكتاب كله تقريباً فكرة واحدة، بس فكرة كبيرة: أغلب تعبنا النفسي جاي من إننا عايشين في الماضي أو في المستقبل، مش في اللحظة اللي احنا فيها فعلاً.
+فكرة واحدة كبيرة: أغلب تعبنا النفسي جاي من إننا عايشين في الماضي أو المستقبل، مش في اللحظة.
 
-بيقول إن في حاجة جواك بتفضل تراقب أفكارك من غير ما تحكم عليها. لو قعدتي دقيقة ساكتة وسمعتي الأفكار وهي بتيجي وتروح، هتلاقي حاجة ساكتة ورا الضجة. الكتاب بيسميها «الحضور».
-
-تمرين عملي من الكتاب: خدي 3 أنفاس، وركزي على الإحساس بالهوا وهو داخل وخارج. لو عقلك ساب التركيز، رجعيه بهدوء من غير لوم.
-
-الكتاب مش سهل في الأول، وبيمشي بهدوء. اقرئيه على مهل.`,
+تمرين من الكتاب: خدي 3 أنفاس، وركزي على الإحساس بالهوا. لو عقلك ساب التركيز، رجعيه بهدوء من غير لوم.`,
       },
       {
         title: "رجال في الشمس",
         sub: "غسان كنفاني",
         body: `<b>رجال في الشمس — غسان كنفاني</b>
 
-رواية قصيرة جداً، تقريباً 100 صفحة، وأثرها أكبر من حجمها بكتير.
+رواية قصيرة جداً، وأثرها أكبر من حجمها بكتير.
 
-حكاية أربع شخصيات في شاحنة صهريج، بيدوروا على طريقة يعبروا بيها الحدود للكويت، كل واحد فيهم شايل سبب مختلف. القصة بتتحرك بالحوار والانتظار أكتر منها بالأحداث.
+أربع شخصيات في شاحنة، بيدوروا على طريقة يعبروا بيها الحدود، كل واحد شايل سبب مختلف.
 
-الجملة الأخيرة في الرواية هي اللي خلت الناس تفتكرها من 1963 لحد دلوقتي، ومش هقولها عشان متحرقش عليك.
-
-اقريها في قعدة واحدة، وبعدها اقعدي شوية كده.`,
+اقريها في قعدة واحدة.`,
       },
       {
         title: "ذاكرة الجسد",
         sub: "أحلام مستغانمي",
         body: `<b>ذاكرة الجسد — أحلام مستغانمي</b>
 
-رواية مكتوبة بلغة قريبة من الشعر، بتحكي عن رسامة جزائرية اسمها خالد، وعن علاقة قديمة رجعتله بعد سنين.
+رواية مكتوبة بلغة قريبة من الشعر، عن رسامة جزائرية وعلاقة قديمة رجعت بعد سنين.
 
-الكتاب مش عن الحكاية بس، هو عن الذاكرة: إزاي بنفتكر، وإزاي بنعدّل في ذكرياتنا عشان نقدر نكمل.
-
-اللغة هي البطل الحقيقي. لو بتحبي الكلام الجميل، ده سبب كافي تقري الكتاب. لو بتفضلي حكاية سريعة الأحداث، ممكن يتعبك شوية.
-
-فيه آراء كتير حواليه، وده طبيعي لكتاب بقى علامة.`,
+الكتاب مش عن الحكاية بس، هو عن الذاكرة: إزاي بنفتكر وإزاي بنعدّل في ذكرياتنا.`,
       },
     ],
   },
-  {
-    key: "books",
-    label: "📖 كتب",
-    title: "كتب تستاهل القراية",
-    intro: "قايمة مختارة، كل واحد فيها واقف لوحده من غير ما تحتاجي تعرفي حاجة عنه قبلها.",
+  books: {
+    intro: "قايمة مختارة، كل واحد فيها واقف لوحده.",
+    empty: "لسه مفيش كتب هنا.",
     items: [
-      {
-        title: "مئة عام من العزلة",
-        sub: "غابرييل غارسيا ماركيز",
-        body: `<b>مئة عام من العزلة</b>
-
-رواية عن عيلة واحدة على مدى أجيال، في بلدة اسمها ماكوندو. لو خفتي من الأسماء الكتير: متخافيش، مش مهم تحفظيها كلها. المهم إنك تسبي نفسك تتوهي شوية.
-
-اقريها لما يكون عندك وقت طويل وذهن هادي.`,
-      },
-      {
-        title: "الخيميائي",
-        sub: "باولو كويلو",
-        body: `<b>الخيميائي</b>
-
-حكاية راعي غنم بيسافر يدور على كنز. بسيطة، ومقروءة في يومين.
-
-فيها كلام كتير عن الحلم والطريق، وبعضه ممكن تحسيه مثالي زيادة. خدي منها اللي يناسبك وسيبي الباقي.`,
-      },
-      {
-        title: "أيام في حياتي",
-        sub: "سيرة ومذكرات",
-        body: `<b>أيام في حياتي</b>
-
-نوع السير الذاتية، اللي بتقرا فيه حد بيحكي حياته بنفسه.
-
-مفيدة لو بتحبي تعرفي إزاي ناس تانية عدّت لحظات صعبة، وإيه اللي اتعلموه منها.`,
-      },
-      {
-        title: "الطريق إلى التحرر",
-        sub: "تطوير ذات",
-        body: `<b>الطريق إلى التحرر</b>
-
-من كتب التطوير الذاتي اللي بتتكلم عن الأنماط اللي بنكررها من غير ما ناخد بالنا.
-
-اقريها بقلم ناقد شوية، وخدي منها التمارين وسيبي الوعود الكبيرة.`,
-      },
-      {
-        title: "شهر في القاهرة",
-        sub: "أدب رحلات",
-        body: `<b>شهر في القاهرة</b>
-
-أدب الرحلات بيدي إحساس غريب: بتحسي إنك بتشوفي مكان عارفه بعين حد تاني.
-
-مناسب لو بتحبي تقري حاجة خفيفة قبل النوم.`,
-      },
-      {
-        title: "دفتر ما بعد منتصف الليل",
-        sub: "قصص قصيرة",
-        body: `<b>دفتر ما بعد منتصف الليل</b>
-
-مجموعة قصص قصيرة، كل واحدة تقريباً بتخلص في قعدة.
-
-مريحة لو وقتك متقطع ومش قادرة تلتزمي برواية طويلة.`,
-      },
+      { title: "مئة عام من العزلة", sub: "ماركيز", body: "<b>مئة عام من العزلة</b>\n\nرواية عن عيلة واحدة على مدى أجيال. متخافيش من الأسماء الكتير، المهم تسيبي نفسك تتوهي شوية." },
+      { title: "الخيميائي", sub: "باولو كويلو", body: "<b>الخيميائي</b>\n\nحكاية راعي غنم بيسافر يدور على كنز. بسيطة ومقروءة في يومين." },
+      { title: "أيام في حياتي", sub: "سيرة", body: "<b>أيام في حياتي</b>\n\nسيرة ذاتية، مفيدة لو بتحبي تعرفي إزاي ناس تانية عدّت لحظات صعبة." },
+      { title: "شهر في القاهرة", sub: "أدب رحلات", body: "<b>شهر في القاهرة</b>\n\nأدب رحلات، خفيف ومناسب قبل النوم." },
     ],
   },
-  {
-    key: "records",
-    label: "🎧 ريكوردات",
-    title: "ريكوردات صوتية",
-    intro: "هنا هتلاقي الريكوردات الصوتية لما تنزل.",
-    empty: `القسم ده لسه فاضي 🎧
-
-هينزل هنا ريكوردات صوتية — ملخصات مسموعة وحاجات قصيرة تسمعيها في الطريق.
-
-لو عندك حاجة معينة نفسك تسمعيها، قوليها وأنا أحاول أوفرها.`,
-    items: [],
-  },
-  {
-    key: "files",
-    label: "📁 ملفات",
-    title: "ملفات",
-    intro: "هنا هتلاقي الملفات والـ PDF.",
-    empty: `القسم ده لسه فاضي 📁
-
-هينزل هنا ملفات وكتب PDF جاهزة للتحميل.
-
-لو محتاجة كتاب معين، قوليلي اسمه.`,
-    items: [],
-  },
-  {
-    key: "images",
-    label: "🖼 صور",
-    title: "صور",
-    intro: "هنا هتلاقي الصور والاقتباسات.",
-    empty: `القسم ده لسه فاضي 🖼
-
-هينزل هنا صور واقتباسات من الكتب.
-
-ولو عندك اقتباس بتحبيه، ابعتيلي وأنا أضيفه.`,
-    items: [],
-  },
-];
+  records: { intro: "الريكوردات الصوتية.", empty: "القسم ده لسه فاضي 🎧\n\nهينزل هنا ريكوردات صوتية — ملخصات مسموعة وحاجات قصيرة.", items: [] },
+  files: { intro: "الملفات والـ PDF.", empty: "القسم ده لسه فاضي 📁\n\nهينزل هنا ملفات وكتب PDF جاهزة للتحميل.", items: [] },
+  images: { intro: "الصور والاقتباسات.", empty: "القسم ده لسه فاضي 🖼\n\nهينزل هنا صور واقتباسات من الكتب.", items: [] },
+};
 
 const WELCOME = `أهلاً بيكي 👋
 
 أنا بوت صغير عن الكتب. فيه ملخصات قصيرة، وقايمة كتب تستاهل، وأقسام للريكوردات والملفات والصور.
 
-مفيش كلام كتير ولا حشو — كل قسم فيه اللي يخصه بس.
-
 اختاري من تحت 👇`;
 
-const MAIN_KB = () => {
+// ---------- storage ----------
+
+async function getJSON(key, fallback) {
+  if (!STORE) return fallback;
+  try {
+    const raw = await STORE.get(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw);
+  } catch (e) {
+    return fallback;
+  }
+}
+
+async function putJSON(key, value) {
+  if (!STORE) return;
+  try {
+    await STORE.put(key, JSON.stringify(value));
+  } catch (e) {}
+}
+
+async function loadContent() {
+  const c = await getJSON("content", null);
+  if (c) return c;
+  await putJSON("content", DEFAULT_CONTENT);
+  return JSON.parse(JSON.stringify(DEFAULT_CONTENT));
+}
+
+async function saveContent(c) {
+  await putJSON("content", c);
+}
+
+async function getState(chatId) {
+  return await getJSON("state:" + chatId, null);
+}
+
+async function setState(chatId, state) {
+  if (!state) {
+    if (STORE) { try { await STORE.delete("state:" + chatId); } catch (e) {} }
+    return;
+  }
+  await putJSON("state:" + chatId, state);
+}
+
+async function trackUser(from) {
+  if (!from || !from.id) return;
+  const key = "user:" + from.id;
+  const existing = await getJSON(key, null);
+  if (existing) return;
+  await putJSON(key, { id: from.id, username: from.username || "", name: from.first_name || "", ts: Date.now() });
+}
+
+async function listUsers() {
+  if (!STORE) return [];
+  try {
+    const out = [];
+    let cursor = undefined;
+    for (let i = 0; i < 10; i++) {
+      const page = await STORE.list({ prefix: "user:", cursor });
+      for (const k of page.keys) out.push(k.name);
+      if (page.list_complete) break;
+      cursor = page.cursor;
+    }
+    return out;
+  } catch (e) {
+    return [];
+  }
+}
+
+// ---------- admin identity ----------
+
+async function adminId() {
+  const v = await getJSON("admin_id", null);
+  return v && v.id ? String(v.id) : "";
+}
+
+async function isAdmin(from) {
+  if (!from) return false;
+  const pinned = await adminId();
+  if (pinned) return String(from.id) === pinned;
+  const uname = String(from.username || "").toLowerCase();
+  if (uname && uname === ADMIN_USERNAME) {
+    await putJSON("admin_id", { id: from.id, username: uname, ts: Date.now() });
+    return true;
+  }
+  return false;
+}
+
+// ---------- keyboards ----------
+
+function mainKB(admin) {
   const rows = [
-    [{ text: "📚 ملخصات", callback_data: "sec:summaries" }, { text: "📖 كتب", callback_data: "sec:books" }],
-    [{ text: "🎧 ريكوردات", callback_data: "sec:records" }, { text: "📁 ملفات", callback_data: "sec:files" }],
-    [{ text: "🖼 صور", callback_data: "sec:images" }],
+    [{ text: SECTION_META[0].label, callback_data: "sec:summaries" }, { text: SECTION_META[1].label, callback_data: "sec:books" }],
+    [{ text: SECTION_META[2].label, callback_data: "sec:records" }, { text: SECTION_META[3].label, callback_data: "sec:files" }],
+    [{ text: SECTION_META[4].label, callback_data: "sec:images" }],
   ];
+  if (admin) rows.push([{ text: "⚙️ لوحة التحكم", callback_data: "adm:home" }]);
   return { inline_keyboard: rows };
-};
-
-function sectionByKey(key) {
-  return SECTIONS.filter((s) => s.key === key)[0];
 }
 
-function listText(section) {
-  if (!section.items.length) return section.empty;
-  return `<b>${section.title}</b>\n\n${section.intro}\n\nاختاري من تحت 👇`;
+function sectionMeta(key) {
+  return SECTION_META.filter((s) => s.key === key)[0];
 }
 
-function listKeyboard(section) {
-  const rows = section.items.map((it, i) => [
-    { text: it.title, callback_data: "item:" + section.key + ":" + i },
-  ]);
+function listKB(key, content) {
+  const rows = content[key].items.map((it, i) => [{ text: it.title, callback_data: "item:" + key + ":" + i }]);
   rows.push([{ text: "↩️ رجوع", callback_data: "home" }]);
   return { inline_keyboard: rows };
 }
 
-function itemText(section, index) {
-  const it = section.items[index];
-  if (!it) return null;
-  return it.body;
-}
-
-function itemKeyboard(section, index) {
+function itemKB(key) {
   return {
     inline_keyboard: [
-      [{ text: "↩️ رجوع للقسم", callback_data: "sec:" + section.key }],
+      [{ text: "↩️ رجوع للقسم", callback_data: "sec:" + key }],
       [{ text: "🏠 الرئيسية", callback_data: "home" }],
     ],
   };
 }
+
+function adminHomeKB(content) {
+  const rows = SECTION_META.map((s) => [
+    { text: s.label + " (" + content[s.key].items.length + ")", callback_data: "adm:sec:" + s.key },
+  ]);
+  rows.push([{ text: "📣 إذاعة لكل المستخدمين", callback_data: "adm:bc" }]);
+  rows.push([{ text: "👥 عدد المستخدمين", callback_data: "adm:users" }]);
+  rows.push([{ text: "🏠 الرئيسية", callback_data: "home" }]);
+  return { inline_keyboard: rows };
+}
+
+function adminSectionKB(key, content) {
+  const rows = [
+    [{ text: "➕ إضافة", callback_data: "adm:add:" + key }, { text: "📝 تعديل", callback_data: "adm:ed:" + key }],
+    [{ text: "🗑 حذف", callback_data: "adm:del:" + key }, { text: "🔀 ترتيب", callback_data: "adm:ord:" + key }],
+  ];
+  if (content[key].items.length) rows.push([{ text: "👁 معاينة القسم", callback_data: "sec:" + key }]);
+  rows.push([{ text: "↩️ لوحة التحكم", callback_data: "adm:home" }]);
+  return { inline_keyboard: rows };
+}
+
+function adminPickKB(action, key, content) {
+  const rows = content[key].items.map((it, i) => [
+    { text: (i + 1) + ". " + it.title, callback_data: "adm:" + action + ":" + key + ":" + i },
+  ]);
+  rows.push([{ text: "↩️ رجوع", callback_data: "adm:sec:" + key }]);
+  return { inline_keyboard: rows };
+}
+
+function adminOrderKB(key, content) {
+  const rows = content[key].items.map((it, i) => [
+    { text: "⬆️ " + it.title, callback_data: "adm:up:" + key + ":" + i },
+  ]);
+  rows.push([{ text: "↩️ رجوع", callback_data: "adm:sec:" + key }]);
+  return { inline_keyboard: rows };
+}
+
+// ---------- telegram ----------
 
 async function tg(method, payload) {
   const r = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/${method}`, {
@@ -249,72 +269,290 @@ async function tg(method, payload) {
   return await r.json();
 }
 
+function adminPanelText(content) {
+  let t = "<b>⚙️ لوحة التحكم</b>\n\n";
+  for (const s of SECTION_META) {
+    t += s.label + " — " + content[s.key].items.length + " عنصر\n";
+  }
+  t += "\nاختاري قسم لإدارته، أو استخدمي الإذاعة.";
+  return t;
+}
+
+async function showHome(chatId, msgId, admin, edit) {
+  const kb = mainKB(admin);
+  if (edit) {
+    await tg("editMessageText", { chat_id: chatId, message_id: msgId, text: WELCOME, parse_mode: "HTML", reply_markup: kb, disable_web_page_preview: true });
+  } else {
+    await tg("sendMessage", { chat_id: chatId, text: WELCOME, parse_mode: "HTML", reply_markup: kb, disable_web_page_preview: true });
+  }
+}
+
 async function onUpdate(u) {
   if (u.callback_query) {
     const cq = u.callback_query;
+    const from = cq.from;
     const data = String(cq.data || "");
     const chatId = cq.message && cq.message.chat && cq.message.chat.id;
     const msgId = cq.message && cq.message.message_id;
     if (!chatId) return;
+
+    await trackUser(from);
+    const admin = await isAdmin(from);
+    const content = await loadContent();
     await tg("answerCallbackQuery", { callback_query_id: cq.id });
 
     if (data === "home") {
-      await tg("editMessageText", {
-        chat_id: chatId, message_id: msgId, text: WELCOME,
-        parse_mode: "HTML", reply_markup: MAIN_KB(), disable_web_page_preview: true,
-      });
+      await showHome(chatId, msgId, admin, true);
       return;
     }
 
     if (data.indexOf("sec:") === 0) {
-      const section = sectionByKey(data.slice(4));
-      if (!section) return;
+      const key = data.slice(4);
+      const meta = sectionMeta(key);
+      if (!meta || !content[key]) return;
+      const c = content[key];
+      const body = c.items.length
+        ? `<b>${meta.title}</b>\n\n${c.intro}\n\nاختاري من تحت 👇`
+        : c.empty;
       await tg("editMessageText", {
-        chat_id: chatId, message_id: msgId, text: listText(section),
-        parse_mode: "HTML", reply_markup: listKeyboard(section), disable_web_page_preview: true,
+        chat_id: chatId, message_id: msgId, text: body, parse_mode: "HTML",
+        reply_markup: listKB(key, content), disable_web_page_preview: true,
       });
       return;
     }
 
     if (data.indexOf("item:") === 0) {
       const parts = data.slice(5).split(":");
-      const section = sectionByKey(parts[0]);
-      const index = Number(parts[1]);
-      if (!section) return;
-      const body = itemText(section, index);
-      if (!body) return;
+      const key = parts[0];
+      const idx = Number(parts[1]);
+      if (!content[key] || !content[key].items[idx]) return;
       await tg("editMessageText", {
-        chat_id: chatId, message_id: msgId, text: body,
-        parse_mode: "HTML", reply_markup: itemKeyboard(section, index), disable_web_page_preview: true,
+        chat_id: chatId, message_id: msgId, text: content[key].items[idx].body,
+        parse_mode: "HTML", reply_markup: itemKB(key), disable_web_page_preview: true,
       });
       return;
     }
+
+    // من هنا: لوحة التحكم، للأدمن فقط
+    if (data.indexOf("adm:") === 0) {
+      if (!admin) { await showHome(chatId, msgId, false, true); return; }
+
+      if (data === "adm:home") {
+        await tg("editMessageText", {
+          chat_id: chatId, message_id: msgId, text: adminPanelText(content),
+          parse_mode: "HTML", reply_markup: adminHomeKB(content), disable_web_page_preview: true,
+        });
+        return;
+      }
+      if (data === "adm:users") {
+        const users = await listUsers();
+        await tg("editMessageText", {
+          chat_id: chatId, message_id: msgId, text: "👥 عدد المستخدمين: <b>" + users.length + "</b>",
+          parse_mode: "HTML", reply_markup: adminHomeKB(content), disable_web_page_preview: true,
+        });
+        return;
+      }
+      if (data === "adm:bc") {
+        await setState(chatId, { mode: "broadcast" });
+        await tg("editMessageText", {
+          chat_id: chatId, message_id: msgId,
+          text: "📣 اكتبي الرسالة اللي عايزة تبعتيها لكل المستخدمين، وهتتبعت زي ما هي.",
+          reply_markup: { inline_keyboard: [[{ text: "إلغاء", callback_data: "adm:home" }]] },
+        });
+        return;
+      }
+      if (data.indexOf("adm:sec:") === 0) {
+        const key = data.slice(8);
+        const meta = sectionMeta(key);
+        if (!meta || !content[key]) return;
+        await tg("editMessageText", {
+          chat_id: chatId, message_id: msgId,
+          text: `<b>${meta.title}</b>\n\nعدد العناصر: <b>${content[key].items.length}</b>\n\nإيه اللي عايزة تعمليه؟`,
+          parse_mode: "HTML", reply_markup: adminSectionKB(key, content), disable_web_page_preview: true,
+        });
+        return;
+      }
+      if (data.indexOf("adm:add:") === 0) {
+        const key = data.slice(8);
+        const meta = sectionMeta(key);
+        if (!meta) return;
+        await setState(chatId, { mode: "add", key, step: "title" });
+        await tg("editMessageText", {
+          chat_id: chatId, message_id: msgId,
+          text: `➕ إضافة في ${meta.label}\n\nاكتبي <b>عنوان</b> العنصر الجديد.`,
+          parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "إلغاء", callback_data: "adm:sec:" + key }]] },
+        });
+        return;
+      }
+      if (data.indexOf("adm:ed:") === 0) {
+        const key = data.slice(7);
+        if (!content[key]) return;
+        if (!content[key].items.length) {
+          await tg("editMessageText", { chat_id: chatId, message_id: msgId, text: "مفيش عناصر تتعدل في القسم ده.", reply_markup: adminSectionKB(key, content) });
+          return;
+        }
+        await tg("editMessageText", {
+          chat_id: chatId, message_id: msgId, text: "📝 اختاري العنصر اللي عايزة تعدليه:",
+          reply_markup: adminPickKB("edi", key, content),
+        });
+        return;
+      }
+      if (data.indexOf("adm:edi:") === 0) {
+        const p = data.slice(8).split(":");
+        const key = p[0], idx = Number(p[1]);
+        if (!content[key] || !content[key].items[idx]) return;
+        await setState(chatId, { mode: "edit", key, idx, step: "title" });
+        await tg("editMessageText", {
+          chat_id: chatId, message_id: msgId,
+          text: "العنوان الحالي:\n<b>" + content[key].items[idx].title + "</b>\n\nاكتبي العنوان الجديد، أو اكتبي <code>-</code> تسيبيه زي ما هو.",
+          parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "إلغاء", callback_data: "adm:sec:" + key }]] },
+        });
+        return;
+      }
+      if (data.indexOf("adm:del:") === 0) {
+        const key = data.slice(8);
+        if (!content[key]) return;
+        if (!content[key].items.length) {
+          await tg("editMessageText", { chat_id: chatId, message_id: msgId, text: "مفيش عناصر تتحذف.", reply_markup: adminSectionKB(key, content) });
+          return;
+        }
+        await tg("editMessageText", {
+          chat_id: chatId, message_id: msgId, text: "🗑 اختاري العنصر اللي عايزة تحذفيه:",
+          reply_markup: adminPickKB("delx", key, content),
+        });
+        return;
+      }
+      if (data.indexOf("adm:delx:") === 0) {
+        const p = data.slice(9).split(":");
+        const key = p[0], idx = Number(p[1]);
+        if (!content[key] || !content[key].items[idx]) return;
+        const removed = content[key].items.splice(idx, 1)[0];
+        await saveContent(content);
+        await tg("editMessageText", {
+          chat_id: chatId, message_id: msgId,
+          text: "اتحذف: <b>" + removed.title + "</b>\n\nباقي " + content[key].items.length + " عنصر.",
+          parse_mode: "HTML", reply_markup: adminSectionKB(key, content),
+        });
+        return;
+      }
+      if (data.indexOf("adm:ord:") === 0) {
+        const key = data.slice(8);
+        if (!content[key]) return;
+        await tg("editMessageText", {
+          chat_id: chatId, message_id: msgId,
+          text: "🔀 اضغطي على العنصر اللي عايزة تطلعيه لفوق خطوة.",
+          reply_markup: adminOrderKB(key, content),
+        });
+        return;
+      }
+      if (data.indexOf("adm:up:") === 0) {
+        const p = data.slice(7).split(":");
+        const key = p[0], idx = Number(p[1]);
+        if (!content[key] || !content[key].items[idx] || idx === 0) {
+          await tg("editMessageText", { chat_id: chatId, message_id: msgId, text: "ده أول عنصر بالفعل.", reply_markup: adminOrderKB(key, content) });
+          return;
+        }
+        const arr = content[key].items;
+        const tmp = arr[idx - 1];
+        arr[idx - 1] = arr[idx];
+        arr[idx] = tmp;
+        await saveContent(content);
+        await tg("editMessageText", {
+          chat_id: chatId, message_id: msgId, text: "اتظبط الترتيب ✅",
+          reply_markup: adminOrderKB(key, content),
+        });
+        return;
+      }
+      await tg("editMessageText", {
+        chat_id: chatId, message_id: msgId, text: adminPanelText(content),
+        parse_mode: "HTML", reply_markup: adminHomeKB(content),
+      });
+      return;
+    }
+
     return;
   }
 
   const m = u.message;
   if (!m || !m.chat || !m.text) return;
   const chatId = m.chat.id;
+  const from = m.from || {};
   const text = String(m.text).trim();
   const cmd = text.split(/\s+/)[0].toLowerCase().replace(/@.*$/, "");
 
-  if (cmd === "/start" || cmd === "/menu" || cmd === "/help") {
-    await tg("sendMessage", {
-      chat_id: chatId, text: WELCOME, parse_mode: "HTML",
-      reply_markup: MAIN_KB(), disable_web_page_preview: true,
-    });
+  await trackUser(from);
+  const admin = await isAdmin(from);
+  const content = await loadContent();
+
+  // حالة إدخال نص للأدمن
+  const state = admin ? await getState(chatId) : null;
+
+  if (state) {
+    if (state.mode === "broadcast") {
+      await setState(chatId, null);
+      const users = await listUsers();
+      let sent = 0;
+      for (const k of users) {
+        const uid = k.slice(5);
+        const r = await tg("sendMessage", { chat_id: uid, text, disable_web_page_preview: true });
+        if (r && r.ok) sent++;
+      }
+      await tg("sendMessage", { chat_id: chatId, text: "📣 اتبعتت لـ " + sent + " من " + users.length + " مستخدم.", reply_markup: adminHomeKB(content) });
+      return;
+    }
+    if (state.mode === "add") {
+      if (state.step === "title") {
+        await setState(chatId, { mode: "add", key: state.key, step: "body", title: text });
+        await tg("sendMessage", { chat_id: chatId, text: "تمام. دلوقتي اكتبي <b>نص العنصر</b> زي ما عايزة يظهر.", parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "إلغاء", callback_data: "adm:sec:" + state.key }]] } });
+        return;
+      }
+      content[state.key].items.push({ title: state.title, sub: "", body: text });
+      await saveContent(content);
+      await setState(chatId, null);
+      await tg("sendMessage", {
+        chat_id: chatId,
+        text: "✅ اتضاف: <b>" + state.title + "</b>\nعدد العناصر بقى " + content[state.key].items.length + ".",
+        parse_mode: "HTML", reply_markup: adminSectionKB(state.key, content),
+      });
+      return;
+    }
+    if (state.mode === "edit") {
+      const item = content[state.key] && content[state.key].items[state.idx];
+      if (!item) { await setState(chatId, null); return; }
+      if (state.step === "title") {
+        if (text !== "-") item.title = text;
+        await setState(chatId, { mode: "edit", key: state.key, idx: state.idx, step: "body" });
+        await tg("sendMessage", { chat_id: chatId, text: "دلوقتي النص الجديد، أو <code>-</code> تسيبه زي ما هو.", parse_mode: "HTML", reply_markup: { inline_keyboard: [[{ text: "إلغاء", callback_data: "adm:sec:" + state.key }]] } });
+        return;
+      }
+      if (text !== "-") item.body = text;
+      await saveContent(content);
+      await setState(chatId, null);
+      await tg("sendMessage", { chat_id: chatId, text: "✅ اتعدل: <b>" + item.title + "</b>", parse_mode: "HTML", reply_markup: adminSectionKB(state.key, content) });
+      return;
+    }
+  }
+
+  if (cmd === "/admin" || cmd === "/panel") {
+    if (!admin) { await showHome(chatId, null, false, false); return; }
+    await tg("sendMessage", { chat_id: chatId, text: adminPanelText(content), parse_mode: "HTML", reply_markup: adminHomeKB(content), disable_web_page_preview: true });
     return;
   }
 
-  // أي رسالة تانية: ندوّر على الكتاب بالاسم، وإلا نرجّع القائمة
+  if (cmd === "/start" || cmd === "/menu" || cmd === "/help") {
+    await showHome(chatId, null, admin, false);
+    return;
+  }
+
   const q = text.toLowerCase();
-  for (const section of SECTIONS) {
-    for (let i = 0; i < section.items.length; i++) {
-      const it = section.items[i];
-      if (q.indexOf(it.title.toLowerCase()) !== -1) {
+  for (const meta of SECTION_META) {
+    const sec = content[meta.key];
+    if (!sec) continue;
+    for (let i = 0; i < sec.items.length; i++) {
+      if (q.indexOf(sec.items[i].title.toLowerCase()) !== -1) {
         await tg("sendMessage", {
-          chat_id: chatId, text: it.body, parse_mode: "HTML",
-          reply_markup: itemKeyboard(section, i), disable_web_page_preview: true,
+          chat_id: chatId, text: sec.items[i].body, parse_mode: "HTML",
+          reply_markup: itemKB(meta.key), disable_web_page_preview: true,
         });
         return;
       }
@@ -324,20 +562,21 @@ async function onUpdate(u) {
   await tg("sendMessage", {
     chat_id: chatId,
     text: "مش لاقي الكتاب ده عندي 🙈\n\nبس ممكن تختاري من الأقسام تحت، ولو الكتاب مش موجود قوليلي وأنا أضيفه.",
-    reply_markup: MAIN_KB(), disable_web_page_preview: true,
+    reply_markup: mainKB(admin), disable_web_page_preview: true,
   });
 }
 
 async function handle(req, env) {
   BOT_TOKEN = (env && env.BOT_TOKEN) || "";
+  STORE = (env && env.CONTENT) || null;
   const url = new URL(req.url);
 
   if (url.pathname === "/setup" && url.searchParams.get("key") === SETUP_KEY) {
     if (!BOT_TOKEN) return Response.json({ ok: false, error: "BOT_TOKEN env var missing" });
     const me = await tg("getMe", {});
-    const hookUrl = `${url.origin}/hook`;
+    const name = await tg("setMyName", { name: BOT_DISPLAY_NAME });
     const hook = await tg("setWebhook", {
-      url: hookUrl,
+      url: `${url.origin}/hook`,
       secret_token: SETUP_KEY,
       allowed_updates: ["message", "callback_query"],
       drop_pending_updates: true,
@@ -348,7 +587,11 @@ async function handle(req, env) {
         { command: "menu", description: "الأقسام" },
       ],
     });
-    return Response.json({ ok: true, me: me.result, webhook: hook, commands: cmds });
+    const pinned = await adminId();
+    return Response.json({
+      ok: true, me: me.result, name, webhook: hook, commands: cmds,
+      kv: !!STORE, admin_id: pinned || null,
+    });
   }
 
   if (url.pathname === "/" || url.pathname === "/health") {

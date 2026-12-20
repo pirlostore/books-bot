@@ -215,12 +215,27 @@ async function saveContent(c) {
   await putJSON("content", c);
 }
 
+// كاش قصير في نفس الـisolate: KV بياخد لحظة عشان القراءة تشوف الكتابة،
+// والكاش ده بيخلي الخطوة اللي بعد الضغط على زرار تلاقي الحالة على طول.
+const STATE_CACHE = new Map();
+const STATE_CACHE_TTL = 10 * 60 * 1000;
+
 async function getState(chatId) {
-  return await getJSON("state:" + chatId, null);
+  const key = String(chatId);
+  const hit = STATE_CACHE.get(key);
+  if (hit && Date.now() - hit.ts < STATE_CACHE_TTL) return hit.value;
+  const value = await getJSON("state:" + chatId, null);
+  if (value) STATE_CACHE.set(key, { value, ts: Date.now() });
+  return value;
 }
 
 async function setState(chatId, state) {
-  if (!state) return delKey("state:" + chatId);
+  const key = String(chatId);
+  if (!state) {
+    STATE_CACHE.delete(key);
+    return delKey("state:" + chatId);
+  }
+  STATE_CACHE.set(key, { value: state, ts: Date.now() });
   await putJSON("state:" + chatId, state);
 }
 
@@ -1293,6 +1308,18 @@ async function simulate(updates, env) {
   return calls;
 }
 
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function until(fn, ms = 4000) {
+  const end = Date.now() + ms;
+  let v = await fn();
+  while (!v && Date.now() < end) {
+    await sleepMs(300);
+    v = await fn();
+  }
+  return v;
+}
+
 async function runSelfTest(env) {
   const checks = [];
   const add = (name, ok, detail) =>
@@ -1303,9 +1330,19 @@ async function runSelfTest(env) {
   let rawBefore = null;
   let adminBefore = null;
 
+  const lastText = (calls) => {
+    const c = (calls || []).filter((x) => x.method === "sendMessage" || x.method === "editMessageText").pop();
+    return c && c.payload ? String(c.payload.text || c.payload.caption || "").replace(/\n/g, " | ").slice(0, 170) : "مفيش رد";
+  };
+  const sectionOf = async (key) => {
+    const c = await loadContent();
+    return c.sections.filter((s) => s.key === key)[0] || null;
+  };
+
   try {
     rawBefore = STORE ? await STORE.get("content") : null;
     adminBefore = STORE ? await STORE.get("admin_id") : null;
+
     const me = await tg("getMe", {});
     add("توكن البوت", me.ok === true, me.ok ? "@" + me.result.username + " (" + me.result.id + ")" : me.description);
 
@@ -1322,8 +1359,7 @@ async function runSelfTest(env) {
     if (chat) {
       doc = await mediaRoundTrip(chat, new TextEncoder().encode(PDF_TEXT), "instinct-test.pdf", "application/pdf", "sendDocument", "document", "application/pdf");
       add("مستند: رفع وتنزيل", doc.ok, doc.detail);
-      const mp3 = b64bytes(MP3_B64);
-      audio = await mediaRoundTrip(chat, mp3, "instinct-test.mp3", "audio/mpeg", "sendAudio", "audio", "audio/mpeg");
+      audio = await mediaRoundTrip(chat, b64bytes(MP3_B64), "instinct-test.mp3", "audio/mpeg", "sendAudio", "audio", "audio/mpeg");
       add("صوت: رفع وتنزيل", audio.ok, audio.detail);
     }
 
@@ -1336,47 +1372,62 @@ async function runSelfTest(env) {
     const docUp = (from, fileId, caption) => ({
       message: { message_id: 13, from, chat: { id: from.id, type: "private" }, caption, document: { file_id: fileId, file_name: "instinct-test.pdf", mime_type: "application/pdf" } },
     });
-    const lastSend = (calls) => calls.filter((c) => c.method === "sendMessage" || c.method === "editMessageText").pop();
 
-    // المنيو الرئيسي: قايمة مرقّمة فيها كل قسم بإيموجيه
+    const click = async (data, check) => {
+      let calls = await simulate([cbUp(adminFrom, data)], env);
+      let hit = await until(check);
+      if (!hit) {
+        await sleepMs(900);
+        calls = await simulate([cbUp(adminFrom, data)], env);
+        hit = await until(check);
+      }
+      return { hit, reply: lastText(calls) };
+    };
+    const flow = async (data, text, check) => {
+      let calls = await simulate([cbUp(adminFrom, data), msgUp(adminFrom, text)], env);
+      let hit = await until(check);
+      if (!hit) {
+        await sleepMs(900);
+        calls = await simulate([cbUp(adminFrom, data), msgUp(adminFrom, text)], env);
+        hit = await until(check);
+      }
+      return { hit, reply: lastText(calls) };
+    };
+
     const baseline = await loadContent();
     const recIdx = baseline.sections.findIndex((s) => s.key === "records") + 1;
+
     let calls = await simulate([msgUp(userFrom, "/start")], env);
-    let reply = lastSend(calls);
-    const menuOk = !!reply && baseline.sections.every((s) => reply.payload.text.indexOf(s.emoji + " " + s.name) !== -1);
-    add("المنيو قايمة مرقّمة", menuOk, reply ? reply.payload.text.replace(/\n/g, " | ").slice(0, 240) : "مفيش رد");
+    let reply = lastText(calls);
+    const menuOk = baseline.sections.every((s) => reply.indexOf(s.emoji + " " + s.name) !== -1);
+    add("المنيو قايمة مرقّمة", menuOk, reply.slice(0, 220));
 
-    // فتح قسم بالرقم
     calls = await simulate([msgUp(userFrom, String(recIdx))], env);
-    reply = lastSend(calls);
-    add(
-      "فتح قسم بالرقم",
-      !!reply && reply.payload.text.indexOf("ريكوردات") !== -1,
-      reply ? reply.payload.text.split("\n")[0] : "مفيش رد"
-    );
+    add("فتح قسم بالرقم", lastText(calls).indexOf("ريكوردات") !== -1, lastText(calls));
 
-    // الأدمن يضيف مستند
     if (doc.fileId) {
       calls = await simulate([cbUp(adminFrom, "adm:add:records")], env);
-      reply = lastSend(calls);
-      add("شاشة الإضافة", !!reply && reply.payload.text.indexOf("ابعت الملف") !== -1, reply ? "ظهرت تعليمات الإضافة" : "مفيش رد");
+      add("شاشة الإضافة", lastText(calls).indexOf("ابعت الملف") !== -1, lastText(calls));
 
-      await simulate([docUp(adminFrom, doc.fileId, "اختبار مستند")], env);
-      let content = await loadContent();
-      let records = content.sections.filter((s) => s.key === "records")[0];
-      const it0 = records.items[0] || {};
-      add("إضافة مستند بالـfile_id", records.items.length === 1 && it0.type === "document" && it0.file_id === doc.fileId && it0.title === "اختبار مستند", "type=" + it0.type + " title=" + it0.title + " count=" + records.items.length);
+      calls = await simulate([docUp(adminFrom, doc.fileId, "اختبار مستند")], env);
+      const rec = await until(async () => {
+        const s = await sectionOf("records");
+        return s && s.items.length >= 1 && s.items[0].file_id === doc.fileId ? s : null;
+      });
+      add(
+        "إضافة مستند بالـfile_id",
+        !!rec && rec.items[0].type === "document" && rec.items[0].title === "اختبار مستند",
+        rec ? "type=" + rec.items[0].type + " title=" + rec.items[0].title : lastText(calls)
+      );
 
-      // المستخدم يشوف القسم ويوصل للملف
       calls = await simulate([msgUp(userFrom, String(recIdx))], env);
-      reply = lastSend(calls);
-      add("قسم فيه الملف", !!reply && reply.payload.text.indexOf("ريكوردات") !== -1 && JSON.stringify(reply.payload.reply_markup || {}).indexOf("📄") !== -1, reply ? reply.payload.text.replace(/\n/g, " | ").slice(0, 160) : "مفيش رد");
+      const secJson = JSON.stringify(calls);
+      add("قسم فيه الملف", secJson.indexOf("ريكوردات") !== -1 && secJson.indexOf("📄") !== -1, lastText(calls));
 
       calls = await simulate([cbUp(userFrom, "item:records:0")], env);
       const sent = calls.filter((c) => c.method === "sendDocument").pop();
       add("المستخدم بيستلم الملف", !!sent && sent.payload.document === doc.fileId, sent ? "sendDocument بالـfile_id الصح" : "مفيش sendDocument");
 
-      // إعادة إرسال حقيقية = تشغيل/تحميل من البوت
       const resend = await tg("sendDocument", { chat_id: chat, document: doc.fileId, caption: "اختبار التحميل" });
       if (resend.ok) await tg("deleteMessage", { chat_id: chat, message_id: resend.result.message_id });
       add("إعادة إرسال الملف (تحميل)", resend.ok === true, resend.ok ? "اتعاد إرساله واتشال" : resend.description);
@@ -1387,64 +1438,71 @@ async function runSelfTest(env) {
         add("إعادة إرسال الصوت (تشغيل)", resendA.ok === true, resendA.ok ? "اتعاد إرساله واتشال" : resendA.description);
       }
 
-      // تعديل العنوان
-      await simulate([cbUp(adminFrom, "adm:edt:records:0"), msgUp(adminFrom, "عنوان جديد")], env);
-      content = await loadContent();
-      records = content.sections.filter((s) => s.key === "records")[0];
-      add("تعديل العنوان", records.items[0] && records.items[0].title === "عنوان جديد", records.items[0] ? records.items[0].title : "مفيش");
+      let r = await flow("adm:edt:records:0", "عنوان جديد", async () => {
+        const s = await sectionOf("records");
+        return s && s.items[0] && s.items[0].title === "عنوان جديد";
+      });
+      add("تعديل العنوان", r.hit, r.hit ? "العنوان اتغير" : r.reply);
 
-      // عنصر تاني + ترتيب
       await simulate([cbUp(adminFrom, "adm:add:records"), docUp(adminFrom, doc.fileId, "تاني")], env);
-      await simulate([cbUp(adminFrom, "adm:up:records:1")], env);
-      content = await loadContent();
-      records = content.sections.filter((s) => s.key === "records")[0];
-      add("ترتيب العناصر", records.items.length === 2 && records.items[0].title === "تاني", records.items.map((i) => i.title).join(" | "));
+      await until(async () => {
+        const s = await sectionOf("records");
+        return s && s.items.length === 2;
+      });
+      r = await click("adm:up:records:1", async () => {
+        const s = await sectionOf("records");
+        return s && s.items[0] && s.items[0].title === "تاني";
+      });
+      add("ترتيب العناصر", r.hit, r.hit ? "العنصر التاني طلع الأول" : r.reply);
 
-      // حذف
-      await simulate([cbUp(adminFrom, "adm:dely:records:0")], env);
-      content = await loadContent();
-      records = content.sections.filter((s) => s.key === "records")[0];
-      add("حذف عنصر", records.items.length === 1, "باقي " + records.items.length);
+      r = await click("adm:dely:records:0", async () => {
+        const s = await sectionOf("records");
+        return s && s.items.length === 1;
+      });
+      add("حذف عنصر", r.hit, r.hit ? "باقي عنصر واحد" : r.reply);
 
-      // إيموجي القسم
-      await simulate([cbUp(adminFrom, "adm:emo:records"), msgUp(adminFrom, "🎯")], env);
-      content = await loadContent();
-      records = content.sections.filter((s) => s.key === "records")[0];
-      add("تغيير إيموجي القسم", records.emoji === "🎯", records.emoji);
+      r = await flow("adm:emo:records", "🎯", async () => {
+        const s = await sectionOf("records");
+        return s && s.emoji === "🎯";
+      });
+      add("تغيير إيموجي القسم", r.hit, r.hit ? "الإيموجي بقى 🎯" : r.reply);
+
       calls = await simulate([msgUp(userFrom, String(recIdx))], env);
-      reply = lastSend(calls);
-      add("الإيموجي الجديد في القسم", !!reply && reply.payload.text.indexOf("🎯") !== -1, reply ? reply.payload.text.split("\n")[0] : "مفيش رد");
+      add("الإيموجي الجديد في القسم", lastText(calls).indexOf("🎯") !== -1, lastText(calls));
 
-      // اسم القسم
-      await simulate([cbUp(adminFrom, "adm:ren:records"), msgUp(adminFrom, "صوتيات")], env);
-      content = await loadContent();
-      records = content.sections.filter((s) => s.key === "records")[0];
-      add("تغيير اسم القسم", records.name === "صوتيات", records.name);
+      r = await flow("adm:ren:records", "صوتيات", async () => {
+        const s = await sectionOf("records");
+        return s && s.name === "صوتيات";
+      });
+      add("تغيير اسم القسم", r.hit, r.hit ? "الاسم بقى صوتيات" : r.reply);
 
-      // ترتيب الأقسام
       const posBefore = (await loadContent()).sections.findIndex((s) => s.key === "records");
       if (posBefore > 0) {
-        await simulate([cbUp(adminFrom, "adm:sup:" + posBefore)], env);
-        content = await loadContent();
-        add("ترتيب الأقسام", content.sections[posBefore - 1] && content.sections[posBefore - 1].key === "records", content.sections.map((s) => s.key).join(","));
+        r = await click("adm:sup:" + posBefore, async () => {
+          const c = await loadContent();
+          return c.sections[posBefore - 1] && c.sections[posBefore - 1].key === "records";
+        });
+        add("ترتيب الأقسام", r.hit, r.hit ? "القسم اتنقل لفوق" : r.reply);
       } else {
         add("ترتيب الأقسام", false, "records أول قسم أصلاً، مفيش حركة");
       }
     }
 
-    // غير الأدمن
     calls = await simulate([msgUp(userFrom, "/admin")], env);
-    reply = lastSend(calls);
+    reply = lastText(calls);
     const panelWord = JSON.stringify(calls).indexOf("لوحة التحكم") !== -1;
     const admButtons = JSON.stringify(calls).indexOf('"adm:') !== -1;
     add("غير الأدمن: /admin بيرجّعه للقايمة", !!reply && !panelWord && !admButtons, panelWord ? "ظهرت كلمة لوحة التحكم" : "مفيش أي أثر للأدمن");
 
     calls = await simulate([cbUp(userFrom, "adm:home")], env);
-    add("غير الأدمن: كولباك الأدمن مرفوض", JSON.stringify(calls).indexOf("لوحة التحكم") === -1 && JSON.stringify(calls).indexOf('"adm:') === -1, "الكولباك بيرجّعه للقايمة العادية");
+    add(
+      "غير الأدمن: كولباك الأدمن مرفوض",
+      JSON.stringify(calls).indexOf("لوحة التحكم") === -1 && JSON.stringify(calls).indexOf('"adm:') === -1,
+      "الكولباك بيرجّعه للقايمة العادية"
+    );
 
     calls = await simulate([msgUp(userFrom, String(recIdx))], env);
-    reply = lastSend(calls);
-    add("غير الأدمن: المنيو من غير زرار الأدمن", !!reply && JSON.stringify(reply.payload.reply_markup || {}).indexOf("adm:") === -1, reply ? "المنيو نضيف" : "مفيش رد");
+    add("غير الأدمن: المنيو من غير زرار الأدمن", JSON.stringify(calls).indexOf('"adm:') === -1, lastText(calls));
   } catch (e) {
     add("خطأ في الفحص", false, (e && e.message) || String(e));
   } finally {

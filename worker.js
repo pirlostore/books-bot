@@ -531,7 +531,13 @@ function adminSectionsKB(content) {
 
 // ---------- تليجرام ----------
 
+let TG_SINK = null;
+
 async function tg(method, payload) {
+  if (TG_SINK) {
+    TG_SINK.push({ method, payload });
+    return { ok: true, result: { message_id: 5000 + TG_SINK.length } };
+  }
   const r = await fetch("https://api.telegram.org/bot" + BOT_TOKEN + "/" + method, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -1277,21 +1283,12 @@ async function mediaRoundTrip(chat, bytes, filename, mime, method, field, blobTy
 
 async function simulate(updates, env) {
   const calls = [];
-  const realFetch = globalThis.fetch;
-  globalThis.fetch = async (url, opts) => {
-    const u = String(url);
-    const method = u.split("/").pop().split("?")[0];
-    let payload = null;
-    try {
-      payload = opts && typeof opts.body === "string" ? JSON.parse(opts.body) : null;
-    } catch (_) {}
-    calls.push({ method, payload });
-    return new Response(JSON.stringify({ ok: true, result: { message_id: 5000 + calls.length } }), { headers: { "content-type": "application/json" } });
-  };
+  const previous = TG_SINK;
+  TG_SINK = calls;
   try {
     for (const u of updates) await onUpdate(u, env);
   } finally {
-    globalThis.fetch = realFetch;
+    TG_SINK = previous;
   }
   return calls;
 }
@@ -1300,13 +1297,15 @@ async function runSelfTest(env) {
   const checks = [];
   const add = (name, ok, detail) =>
     checks.push({ name, ok: ok === true, detail: detail === undefined || detail === null ? "" : String(detail).slice(0, 400) });
-  const rawBefore = STORE ? await STORE.get("content") : null;
-  const adminBefore = STORE ? await STORE.get("admin_id") : null;
   const testUser = 999000111;
   let chat = 0;
   let adminNum = 0;
+  let rawBefore = null;
+  let adminBefore = null;
 
   try {
+    rawBefore = STORE ? await STORE.get("content") : null;
+    adminBefore = STORE ? await STORE.get("admin_id") : null;
     const me = await tg("getMe", {});
     add("توكن البوت", me.ok === true, me.ok ? "@" + me.result.username + " (" + me.result.id + ")" : me.description);
 
@@ -1569,8 +1568,8 @@ async function handle(req, env) {
         data.raw_shape = STORE ? (await STORE.get("content")) === null ? "empty" : "stored" : "no-kv";
       }
       return Response.json(data, { status: data.ok ? 200 : 502, headers: PRIVATE_HEADERS });
-    } catch (_) {
-      return Response.json({ ok: false }, { status: 502, headers: PRIVATE_HEADERS });
+    } catch (e) {
+      return Response.json({ ok: false, error: String((e && e.message) || e).slice(0, 300) }, { status: 502, headers: PRIVATE_HEADERS });
     }
   }
 

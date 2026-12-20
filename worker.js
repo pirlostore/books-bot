@@ -186,18 +186,32 @@ async function getJSON(key, fallback) {
   }
 }
 
+// KV بيسمح بكتابة واحدة كل ثانية على نفس المفتاح، فبنعيد المحاولة بدل ما التعديل يضيع.
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function kvRetry(fn) {
+  let last = null;
+  for (let i = 0; i < 3; i++) {
+    try {
+      await fn();
+      return true;
+    } catch (e) {
+      last = e;
+      if (i < 2) await sleepMs(1100);
+    }
+  }
+  console.error("KV write failed: " + ((last && last.message) || last));
+  return false;
+}
+
 async function putJSON(key, value, ttl) {
-  if (!STORE) return;
-  try {
-    await STORE.put(key, JSON.stringify(value), ttl ? { expirationTtl: ttl } : undefined);
-  } catch (e) {}
+  if (!STORE) return false;
+  return kvRetry(() => STORE.put(key, JSON.stringify(value), ttl ? { expirationTtl: ttl } : undefined));
 }
 
 async function delKey(key) {
-  if (!STORE) return;
-  try {
-    await STORE.delete(key);
-  } catch (e) {}
+  if (!STORE) return false;
+  return kvRetry(() => STORE.delete(key));
 }
 
 function oldItemSignature(item) {
@@ -225,17 +239,15 @@ async function getState(chatId) {
   const hit = STATE_CACHE.get(key);
   if (hit && Date.now() - hit.ts < STATE_CACHE_TTL) return hit.value;
   const value = await getJSON("state:" + chatId, null);
-  if (value) STATE_CACHE.set(key, { value, ts: Date.now() });
+  STATE_CACHE.set(key, { value: value || null, ts: Date.now() });
   return value;
 }
 
 async function setState(chatId, state) {
   const key = String(chatId);
-  if (!state) {
-    STATE_CACHE.delete(key);
-    return delKey("state:" + chatId);
-  }
-  STATE_CACHE.set(key, { value: state, ts: Date.now() });
+  // بنخزّن حتى الحالة الفاضية في الكاش، عشان مسح الحالة مايتأخرش لو KV اتأخر.
+  STATE_CACHE.set(key, { value: state || null, ts: Date.now() });
+  if (!state) return delKey("state:" + chatId);
   await putJSON("state:" + chatId, state);
 }
 
@@ -1308,8 +1320,6 @@ async function simulate(updates, env) {
   return calls;
 }
 
-const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
-
 async function until(fn, ms = 4000) {
   const end = Date.now() + ms;
   let v = await fn();
@@ -1374,6 +1384,7 @@ async function runSelfTest(env) {
     });
 
     const click = async (data, check) => {
+      await sleepMs(1150);
       let calls = await simulate([cbUp(adminFrom, data)], env);
       let hit = await until(check);
       if (!hit) {
@@ -1384,6 +1395,7 @@ async function runSelfTest(env) {
       return { hit, reply: lastText(calls) };
     };
     const flow = async (data, text, check) => {
+      await sleepMs(1150);
       let calls = await simulate([cbUp(adminFrom, data), msgUp(adminFrom, text)], env);
       let hit = await until(check);
       if (!hit) {
@@ -1409,6 +1421,7 @@ async function runSelfTest(env) {
       calls = await simulate([cbUp(adminFrom, "adm:add:records")], env);
       add("شاشة الإضافة", lastText(calls).indexOf("ابعت الملف") !== -1, lastText(calls));
 
+      await sleepMs(1150);
       calls = await simulate([docUp(adminFrom, doc.fileId, "اختبار مستند")], env);
       const rec = await until(async () => {
         const s = await sectionOf("records");
@@ -1444,6 +1457,7 @@ async function runSelfTest(env) {
       });
       add("تعديل العنوان", r.hit, r.hit ? "العنوان اتغير" : r.reply);
 
+      await sleepMs(1150);
       await simulate([cbUp(adminFrom, "adm:add:records"), docUp(adminFrom, doc.fileId, "تاني")], env);
       await until(async () => {
         const s = await sectionOf("records");
@@ -1507,13 +1521,24 @@ async function runSelfTest(env) {
     add("خطأ في الفحص", false, (e && e.message) || String(e));
   } finally {
     if (STORE) {
-      if (rawBefore === null) await STORE.delete("content");
-      else await STORE.put("content", rawBefore);
-      if (adminBefore === null) await STORE.delete("admin_id");
-      else await STORE.put("admin_id", adminBefore);
-      await STORE.delete("state:" + testUser);
-      await STORE.delete("state:" + (adminNum || 424242));
-      await STORE.delete("user:" + testUser);
+      const safe = async (fn) => {
+        for (let i = 0; i < 3; i++) {
+          try {
+            await fn();
+            return;
+          } catch (_) {
+            await sleepMs(1200);
+          }
+        }
+      };
+      if (rawBefore === null) await safe(() => STORE.delete("content"));
+      else await safe(() => STORE.put("content", rawBefore));
+      if (adminBefore === null) await safe(() => STORE.delete("admin_id"));
+      else await safe(() => STORE.put("admin_id", adminBefore));
+      await safe(() => STORE.delete("state:" + testUser));
+      await safe(() => STORE.delete("state:" + (adminNum || 424242)));
+      await safe(() => STORE.delete("user:" + testUser));
+      STATE_CACHE.clear();
     }
   }
 

@@ -1411,8 +1411,9 @@ async function runSelfTest(env) {
 
     let calls = await simulate([msgUp(userFrom, "/start")], env);
     let reply = lastText(calls);
-    const menuOk = baseline.sections.every((s) => reply.indexOf(s.emoji + " " + s.name) !== -1);
-    add("المنيو قايمة مرقّمة", menuOk, reply.slice(0, 220));
+    const menuRaw = ((calls.filter((c) => c.method === "sendMessage").pop() || { payload: {} }).payload.text || "");
+    const menuOk = baseline.sections.every((s) => menuRaw.indexOf(s.emoji + " " + s.name) !== -1);
+    add("المنيو قايمة مرقّمة", menuOk, menuRaw.replace(/\n/g, " | ").slice(0, 260));
 
     calls = await simulate([msgUp(userFrom, String(recIdx))], env);
     add("فتح قسم بالرقم", lastText(calls).indexOf("ريكوردات") !== -1, lastText(calls));
